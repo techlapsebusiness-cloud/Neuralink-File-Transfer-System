@@ -1,0 +1,23 @@
+[package]
+name = "neuralink-terminal"
+description = "NEURALINK Terminal Transfer — cinematic LAN file transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "neuralink"
+path = "src/main.rs"
+
+[dependencies]
+neuralink-core = { workspace = true }
+neuralink-shared = { workspace = true }
+neuralink-logging = { workspace = true }
+neuralink-ui = { workspace = true }
+neuralink-commands = { workspace = true }
+tokio = { workspace = true }
+clap = { workspace = true }
+ratatui = { workspace = true }
+crossterm = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }

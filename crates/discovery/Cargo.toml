@@ -1,0 +1,20 @@
+[package]
+name = "neuralink-discovery"
+description = "mDNS and UDP multicast LAN discovery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+neuralink-shared = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+mdns-sd = { workspace = true }
+socket2 = { workspace = true }
+chrono = { workspace = true }
+futures = { workspace = true }
+dashmap = { workspace = true }
+hostname = { workspace = true }
+parking_lot = { workspace = true }

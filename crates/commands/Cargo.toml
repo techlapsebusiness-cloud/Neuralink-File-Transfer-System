@@ -1,0 +1,11 @@
+[package]
+name = "neuralink-commands"
+description = "AI-style natural language command parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+neuralink-shared = { workspace = true }
+
+[dev-dependencies]

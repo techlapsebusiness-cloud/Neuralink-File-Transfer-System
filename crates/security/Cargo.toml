@@ -1,0 +1,21 @@
+[package]
+name = "neuralink-security"
+description = "TLS and device authentication for NEURALINK Terminal Transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+neuralink-shared = { workspace = true }
+rustls = { workspace = true }
+rustls-pemfile = { workspace = true }
+rcgen = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+blake3 = { workspace = true }
+rand = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+parking_lot = { workspace = true }

@@ -1,0 +1,31 @@
+[package]
+name = "neuralink-transfer-engine"
+description = "Resumable chunked file transfer engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+neuralink-shared = { workspace = true }
+neuralink-protocol = { workspace = true }
+neuralink-network = { workspace = true }
+quinn = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+walkdir = { workspace = true }
+filetime = { workspace = true }
+zstd = { workspace = true }
+blake3 = { workspace = true }
+hex = { workspace = true }
+bytes = { workspace = true }
+async-trait = { workspace = true }
+parking_lot = { workspace = true }
+dashmap = { workspace = true }
+tokio-util = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.14"
+bytes = { workspace = true }
+tokio = { workspace = true }
+neuralink-security = { workspace = true }
+chrono = { workspace = true }

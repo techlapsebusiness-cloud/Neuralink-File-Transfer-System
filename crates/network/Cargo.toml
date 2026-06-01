@@ -1,0 +1,19 @@
+[package]
+name = "neuralink-network"
+description = "QUIC networking layer for NEURALINK Terminal Transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+neuralink-shared = { workspace = true }
+neuralink-security = { workspace = true }
+neuralink-protocol = { workspace = true }
+quinn = { workspace = true }
+rustls = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+bytes = { workspace = true }
+futures = { workspace = true }
+async-trait = { workspace = true }
+parking_lot = { workspace = true }

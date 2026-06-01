@@ -1,0 +1,12 @@
+[package]
+name = "neuralink-audio"
+description = "Cinematic sound effects for NEURALINK Terminal Transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+neuralink-config = { workspace = true }
+rodio = { workspace = true }
+tracing = { workspace = true }
+parking_lot = { workspace = true }

@@ -1,0 +1,117 @@
+[workspace]
+resolver = "2"
+members = [
+    "apps/terminal-client",
+    "crates/shared",
+    "crates/logging",
+    "crates/config",
+    "crates/storage",
+    "crates/security",
+    "crates/protocol",
+    "crates/network",
+    "crates/discovery",
+    "crates/transfer-engine",
+    "crates/commands",
+    "crates/audio",
+    "crates/ui",
+    "crates/core",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["NEURALINK Terminal Transfer Team"]
+repository = "https://github.com/neuralink-terminal/transfer"
+rust-version = "1.75"
+
+[workspace.dependencies]
+# Async
+tokio = { version = "1.43", features = ["full"] }
+futures = "0.3"
+
+# Terminal UI
+ratatui = "0.29"
+crossterm = "0.28"
+
+# Networking
+quinn = "0.11"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-pemfile = "2.2"
+rcgen = "0.13"
+
+# Discovery
+mdns-sd = "0.13"
+socket2 = "0.5"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+
+# CLI
+clap = { version = "4.5", features = ["derive"] }
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+tracing-appender = "0.2"
+
+# Storage
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate", "chrono", "uuid"] }
+
+# Compression & crypto
+zstd = "0.13"
+blake3 = "1.5"
+rand = "0.8"
+
+# Audio
+rodio = { version = "0.19", default-features = true }
+
+# Utilities
+thiserror = "2.0"
+anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.11", features = ["v4", "serde"] }
+dirs = "5.0"
+hostname = "0.4"
+if-addrs = "0.14.0"
+bytes = "1.9"
+pin-project-lite = "0.2"
+async-trait = "0.1"
+parking_lot = "0.12"
+dashmap = "6.1"
+walkdir = "2.5"
+filetime = "0.2"
+qrcode = { version = "0.14", default-features = false }
+base64 = "0.22"
+hex = "0.4"
+once_cell = "1.20"
+tokio-util = "0.7"
+
+# Internal crates
+neuralink-shared = { path = "crates/shared" }
+neuralink-logging = { path = "crates/logging" }
+neuralink-config = { path = "crates/config" }
+neuralink-storage = { path = "crates/storage" }
+neuralink-security = { path = "crates/security" }
+neuralink-protocol = { path = "crates/protocol" }
+neuralink-network = { path = "crates/network" }
+neuralink-discovery = { path = "crates/discovery" }
+neuralink-transfer-engine = { path = "crates/transfer-engine" }
+neuralink-commands = { path = "crates/commands" }
+neuralink-audio = { path = "crates/audio" }
+neuralink-ui = { path = "crates/ui" }
+neuralink-core = { path = "crates/core" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

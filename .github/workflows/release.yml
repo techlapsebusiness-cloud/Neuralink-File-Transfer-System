@@ -1,0 +1,157 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            name: linux-x86_64
+            archive: tar.gz
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            name: linux-aarch64
+            archive: tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            name: macos-x86_64
+            archive: tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            name: macos-aarch64
+            archive: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            name: windows-x86_64
+            archive: zip
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cross (Linux ARM)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: cargo install cross --locked
+
+      - name: Build
+        run: |
+          if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
+            cross build --release -p neuralink-terminal --target ${{ matrix.target }}
+          else
+            cargo build --release -p neuralink-terminal --target ${{ matrix.target }}
+          fi
+        shell: bash
+
+      - name: Sign macOS binary
+        if: matrix.os == 'macos-latest' && secrets.MACOS_CERTIFICATE != ''
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
+          MACOS_IDENTITY: ${{ secrets.MACOS_IDENTITY }}
+        run: |
+          echo "$MACOS_CERTIFICATE" | base64 --decode > certificate.p12
+          security create-keychain -p "" build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p "" build.keychain
+          security import certificate.p12 -k build.keychain -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" build.keychain
+          codesign --force --options runtime --sign "$MACOS_IDENTITY" target/${{ matrix.target }}/release/neuralink
+          codesign --verify --verbose target/${{ matrix.target }}/release/neuralink
+        shell: bash
+
+      - name: Notarize macOS binary
+        if: matrix.os == 'macos-latest' && secrets.APPLE_ID != ''
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          ditto -c -k --keepParent target/${{ matrix.target }}/release/neuralink neuralink.zip
+          xcrun notarytool submit neuralink.zip \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait
+        shell: bash
+
+      - name: Sign Windows binary
+        if: matrix.os == 'windows-latest' && secrets.WINDOWS_CERTIFICATE != ''
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PWD: ${{ secrets.WINDOWS_CERTIFICATE_PWD }}
+        run: |
+          echo "$env:WINDOWS_CERTIFICATE" | base64 --decode > certificate.pfx
+          & "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\signtool.exe" sign `
+            /f certificate.pfx /p "$env:WINDOWS_CERTIFICATE_PWD" `
+            /tr http://timestamp.digicert.com /td sha256 /fd sha256 `
+            target\${{ matrix.target }}\release\neuralink.exe
+        shell: pwsh
+
+      - name: Package (Unix)
+        if: matrix.archive == 'tar.gz'
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          BIN=target/${{ matrix.target }}/release/neuralink
+          OUT=neuralink-${VERSION}-${{ matrix.name }}
+          mkdir -p dist
+          cp "$BIN" "dist/neuralink"
+          chmod +x "dist/neuralink"
+          tar -czf "dist/${OUT}.tar.gz" -C dist neuralink
+          sha256sum "dist/${OUT}.tar.gz" >> dist/SHA256SUMS.txt
+        shell: bash
+
+      - name: Package (Windows)
+        if: matrix.archive == 'zip'
+        run: |
+          $VERSION = "${{ github.ref_name }}".TrimStart('v')
+          $OUT = "neuralink-$VERSION-${{ matrix.name }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/neuralink.exe" "dist/neuralink.exe"
+          Compress-Archive -Path "dist/neuralink.exe" -DestinationPath "dist/$OUT.zip"
+          (Get-FileHash "dist/$OUT.zip" -Algorithm SHA256).Hash.ToLower() + "  $OUT.zip" | Add-Content dist/SHA256SUMS.txt
+        shell: pwsh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Merge checksums
+        run: |
+          find artifacts -name 'SHA256SUMS.txt' -exec cat {} \; | sort -u > SHA256SUMS
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/**
+            SHA256SUMS
+          generate_release_notes: true

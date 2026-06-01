@@ -1,0 +1,19 @@
+[package]
+name = "neuralink-ui"
+description = "Cinematic JARVIS-style terminal UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+neuralink-shared = { workspace = true }
+neuralink-config = { workspace = true }
+neuralink-commands = { workspace = true }
+ratatui = { workspace = true }
+crossterm = { workspace = true }
+chrono = { workspace = true }
+tokio = { workspace = true }
+qrcode = { workspace = true }
+
+[dev-dependencies]
+ratatui = { workspace = true }

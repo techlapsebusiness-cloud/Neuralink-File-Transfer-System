@@ -1,0 +1,13 @@
+[package]
+name = "neuralink-logging"
+description = "Structured logging for NEURALINK Terminal Transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+neuralink-shared = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tracing-appender = { workspace = true }
+neuralink-config = { workspace = true }

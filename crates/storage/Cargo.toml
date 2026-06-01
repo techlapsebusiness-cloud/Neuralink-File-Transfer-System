@@ -1,0 +1,16 @@
+[package]
+name = "neuralink-storage"
+description = "SQLite persistence for NEURALINK Terminal Transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+neuralink-shared = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+chrono = { workspace = true }
+hex = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.14"

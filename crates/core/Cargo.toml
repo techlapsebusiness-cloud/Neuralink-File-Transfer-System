@@ -1,0 +1,30 @@
+[package]
+name = "neuralink-core"
+description = "Central orchestration for NEURALINK Terminal Transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+neuralink-shared = { workspace = true }
+neuralink-config = { workspace = true }
+neuralink-storage = { workspace = true }
+neuralink-security = { workspace = true }
+neuralink-network = { workspace = true }
+neuralink-discovery = { workspace = true }
+neuralink-transfer-engine = { workspace = true }
+neuralink-commands = { workspace = true }
+neuralink-audio = { workspace = true }
+neuralink-ui = { workspace = true }
+neuralink-protocol = { workspace = true }
+quinn = { workspace = true }
+rustls = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+chrono = { workspace = true }
+hostname = { workspace = true }
+parking_lot = { workspace = true }
+futures = { workspace = true }
+crossterm = { workspace = true }
+sqlx = { workspace = true }
+async-trait = { workspace = true }
