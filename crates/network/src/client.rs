@@ -10,6 +10,14 @@ pub struct QuicClient {
     endpoint: Endpoint,
 }
 
+impl Clone for QuicClient {
+    fn clone(&self) -> Self {
+        Self {
+            endpoint: self.endpoint.clone(),
+        }
+    }
+}
+
 impl QuicClient {
     pub fn new(rustls_client: Arc<RustlsClientConfig>) -> Result<Self> {
         Self::from_rustls(rustls_client)

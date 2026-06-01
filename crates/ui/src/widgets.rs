@@ -26,6 +26,7 @@ pub fn draw_boot(
         Block::default()
             .borders(Borders::ALL)
             .border_style(theme.border_style())
+            .style(theme.panel_style())
             .title(" BOOT SEQUENCE "),
     );
     f.render_widget(p, area);
@@ -69,7 +70,12 @@ pub fn draw_hud(f: &mut Frame, theme: &UiTheme, layout: &HudLayout, state: &crat
         Span::styled(" ◆", Style::default().fg(theme.cyan())),
     ])])
     .alignment(Alignment::Center)
-    .block(Block::default().borders(Borders::ALL).border_style(theme.border_style()));
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(theme.border_style())
+            .style(theme.panel_style()),
+    );
     f.render_widget(header, layout.header);
 
     // Status panel
@@ -102,7 +108,7 @@ pub fn draw_hud(f: &mut Frame, theme: &UiTheme, layout: &HudLayout, state: &crat
     let device_items: Vec<ListItem> = if state.nodes.is_empty() {
         vec![ListItem::new(Span::styled("Scanning LAN... no nodes detected", theme.dim_style()))]
     } else {
-        state.nodes.iter().map(node_item).collect()
+        state.nodes.iter().map(|n| node_item(n, theme)).collect()
     };
     let discovery = List::new(device_items).block(panel_block(" DEVICE DISCOVERY ", theme));
     f.render_widget(discovery, layout.discovery);
@@ -161,6 +167,7 @@ pub fn draw_hud(f: &mut Frame, theme: &UiTheme, layout: &HudLayout, state: &crat
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(theme.border_style())
+                .style(theme.panel_style())
                 .title(" COMMAND TERMINAL "),
         );
     f.render_widget(cmd, layout.command);
@@ -190,12 +197,14 @@ pub fn draw_transfer_history(
                 h.status,
                 h.started_at
             ))
+            .style(theme.value_style())
         })
         .collect();
     let table = List::new(rows).block(
         Block::default()
             .borders(Borders::ALL)
             .border_style(theme.border_style())
+            .style(theme.panel_style())
             .title(" TRANSFER HISTORY (Esc to close) "),
     );
     f.render_widget(table, area);
@@ -214,6 +223,7 @@ fn draw_pairing_qr(f: &mut Frame, theme: &UiTheme, qr: &str, passphrase: Option<
         Block::default()
             .borders(Borders::ALL)
             .border_style(theme.border_style())
+            .style(theme.panel_style())
             .title(" PAIRING "),
     );
     f.render_widget(p, area);
@@ -255,14 +265,19 @@ fn panel_block<'a>(title: &'a str, theme: &UiTheme) -> Block<'a> {
     Block::default()
         .borders(Borders::ALL)
         .border_style(theme.border_style())
-        .style(theme.value_style())
+        .style(theme.panel_style())
         .title(title)
 }
 
-fn node_item(node: &NodeInfo) -> ListItem<'static> {
+fn node_item(node: &NodeInfo, theme: &UiTheme) -> ListItem<'static> {
     let status = if node.is_online() { "●" } else { "○" };
     let line = format!("{} {}", status, node.list_label());
-    ListItem::new(line)
+    let style = if node.is_online() {
+        theme.value_style()
+    } else {
+        theme.dim_style()
+    };
+    ListItem::new(line).style(style)
 }
 
 fn transfer_item(t: &TransferProgress, theme: &UiTheme) -> ListItem<'static> {

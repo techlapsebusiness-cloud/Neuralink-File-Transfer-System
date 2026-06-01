@@ -28,7 +28,7 @@ impl FilePickerState {
             selected: 0,
             checked: HashSet::new(),
             show_hidden,
-            status: "Space: toggle · Enter: open/select · F10: send · Esc: back".into(),
+            status: "Space: toggle · Enter: open/select · F10/Ctrl+Enter: send · Esc: back".into(),
         };
         s.refresh();
         s
@@ -154,6 +154,7 @@ pub enum FilePickerAction {
     None,
     ConfirmSend,
     Cancel,
+    NoSelection,
 }
 
 pub fn format_size(size: u64) -> String {

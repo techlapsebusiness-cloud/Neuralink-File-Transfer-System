@@ -55,27 +55,35 @@ impl UiTheme {
     }
 
     pub fn label_style(&self) -> Style {
-        Style::default().fg(self.blue())
+        Style::default().fg(self.blue()).bg(self.panel_bg())
     }
 
     pub fn value_style(&self) -> Style {
-        Style::default().fg(self.fg())
+        Style::default().fg(self.fg()).bg(self.panel_bg())
     }
 
     pub fn success_style(&self) -> Style {
-        Style::default().fg(self.green())
+        Style::default().fg(self.green()).bg(self.panel_bg())
     }
 
     pub fn warn_style(&self) -> Style {
-        Style::default().fg(self.orange())
+        Style::default().fg(self.orange()).bg(self.panel_bg())
     }
 
     pub fn error_style(&self) -> Style {
-        Style::default().fg(self.red())
+        Style::default().fg(self.red()).bg(self.panel_bg())
     }
 
     pub fn dim_style(&self) -> Style {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(Color::DarkGray).bg(self.panel_bg())
+    }
+
+    pub fn background_style(&self) -> Style {
+        Style::default().bg(self.bg())
+    }
+
+    pub fn panel_style(&self) -> Style {
+        Style::default().fg(self.fg()).bg(self.panel_bg())
     }
 }
 

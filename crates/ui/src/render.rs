@@ -2,12 +2,20 @@ use crate::app::{UiApp, UiMode};
 use crate::file_picker_view::{draw_device_select, draw_file_picker};
 use crate::layout::compute;
 use crate::matrix::draw_matrix;
+use crate::theme::UiTheme;
 use crate::widgets::{draw_boot, draw_hud, draw_scanlines, draw_transfer_history};
+use ratatui::widgets::Block;
 use ratatui::Frame;
+
+fn fill_background(f: &mut Frame, area: ratatui::layout::Rect, theme: &UiTheme) {
+    f.render_widget(Block::default().style(theme.background_style()), area);
+}
 
 pub fn draw(f: &mut Frame, app: &UiApp) {
     let area = f.area();
-    if !app.state.boot_complete {
+    fill_background(f, area, &app.theme);
+
+    if !app.state.boot_complete && app.state.ui_mode == UiMode::Dashboard {
         draw_boot(f, &app.theme, app.state.boot_frame, area, &app.boot);
         return;
     }
@@ -31,6 +39,8 @@ pub fn draw(f: &mut Frame, app: &UiApp) {
                 &app.state.nodes,
                 app.state.device_select_index,
                 app.state.pending_send_paths.len(),
+                &app.state.trusted_device_ids,
+                app.state.send_connecting,
             );
         }
         UiMode::TransferHistory => {

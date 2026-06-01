@@ -92,7 +92,9 @@ async fn run_tui(mut runtime: NeuralinkRuntime) -> anyhow::Result<()> {
                 } else if key.code == KeyCode::Esc && mode == UiMode::Dashboard {
                     should_quit = true;
                 } else if mode != UiMode::Dashboard {
-                    runtime.handle_ui_key(key).await?;
+                    if let Err(e) = runtime.handle_ui_key(key).await {
+                        runtime.write_ui(|ui| ui.log(neuralink_shared::LogLevel::Error, e.to_string()));
+                    }
                 } else {
                     match key.code {
                         KeyCode::F(2) => runtime.open_file_picker(),
@@ -103,10 +105,12 @@ async fn run_tui(mut runtime: NeuralinkRuntime) -> anyhow::Result<()> {
                             };
                             runtime.write_ui(|ui| ui.command_input.clear());
                             if !input.trim().is_empty() {
-                                if let Ok(Some(Command::Quit)) =
-                                    runtime.handle_command(&input).await
-                                {
-                                    should_quit = true;
+                                match runtime.handle_command(&input).await {
+                                    Ok(Some(Command::Quit)) => should_quit = true,
+                                    Err(e) => runtime.write_ui(|ui| {
+                                        ui.log(neuralink_shared::LogLevel::Error, e.to_string())
+                                    }),
+                                    _ => {}
                                 }
                             }
                         }

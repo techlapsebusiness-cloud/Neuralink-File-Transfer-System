@@ -3,10 +3,10 @@ use crate::file_picker::FilePickerState;
 use crate::matrix::MatrixTransferState;
 use crate::theme::UiTheme;
 use neuralink_shared::{
-    EventLogEntry, LogLevel, NetworkStats, NodeInfo, SystemMessage, TransferManifest,
+    DeviceId, EventLogEntry, LogLevel, NetworkStats, NodeInfo, SystemMessage, TransferManifest,
     TransferProgress,
 };
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use tokio::sync::oneshot;
 
@@ -67,6 +67,8 @@ pub struct AppState {
     pub terminal_width: u16,
     pub terminal_height: u16,
     pub pairing_qr: Option<String>,
+    pub trusted_device_ids: HashSet<DeviceId>,
+    pub send_connecting: bool,
 }
 
 #[derive(Debug)]
@@ -110,6 +112,8 @@ impl Default for AppState {
             terminal_width: 100,
             terminal_height: 30,
             pairing_qr: None,
+            trusted_device_ids: HashSet::new(),
+            send_connecting: false,
         }
     }
 }
@@ -142,6 +146,8 @@ impl Clone for AppState {
             terminal_width: self.terminal_width,
             terminal_height: self.terminal_height,
             pairing_qr: self.pairing_qr.clone(),
+            trusted_device_ids: self.trusted_device_ids.clone(),
+            send_connecting: self.send_connecting,
         }
     }
 }
@@ -241,7 +247,6 @@ impl AppState {
         self.pending_send_paths = paths;
         self.device_select_index = 0;
         self.ui_mode = UiMode::DeviceSelect;
-        self.file_picker = None;
     }
 
     pub fn update_layout_mode(&mut self, width: u16, height: u16) {

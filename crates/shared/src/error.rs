@@ -62,4 +62,8 @@ impl NeuralinkError {
     pub fn transfer(msg: impl Into<String>) -> Self {
         Self::Transfer(msg.into())
     }
+
+    pub fn not_paired(msg: impl Into<String>) -> Self {
+        Self::NotPaired(msg.into())
+    }
 }

@@ -1,5 +1,6 @@
 use crate::file_picker::{format_size, FilePickerState};
 use crate::theme::UiTheme;
+use neuralink_shared::DeviceId;
 use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Modifier, Style},
@@ -7,6 +8,7 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, Paragraph},
     Frame,
 };
+use std::collections::HashSet;
 
 pub fn draw_file_picker(
     f: &mut Frame,
@@ -17,7 +19,8 @@ pub fn draw_file_picker(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(theme.border_style())
-        .title(" FILE NAVIGATOR — F10: SEND SELECTED · Esc: CANCEL ");
+        .style(theme.panel_style())
+        .title(" FILE NAVIGATOR — F10 / Ctrl+Enter: SEND · Esc: CANCEL ");
     let inner = block.inner(area);
     f.render_widget(block, area);
 
@@ -37,7 +40,10 @@ pub fn draw_file_picker(
             let size = if e.is_dir { "—".to_string() } else { format_size(e.size) };
             let cursor = if i == picker.selected { "▶" } else { " " };
             let style = if i == picker.selected {
-                Style::default().fg(theme.cyan()).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(theme.cyan())
+                    .bg(theme.panel_bg())
+                    .add_modifier(Modifier::BOLD)
             } else if checked {
                 theme.success_style()
             } else {
@@ -49,7 +55,10 @@ pub fn draw_file_picker(
         .collect();
 
     let list = List::new(items).block(
-        Block::default().borders(Borders::NONE).title(format!(" {}", picker.current_dir.display())),
+        Block::default()
+            .borders(Borders::NONE)
+            .style(theme.panel_style())
+            .title(format!(" {}", picker.current_dir.display())),
     );
     f.render_widget(list, chunks[0]);
 
@@ -62,7 +71,8 @@ pub fn draw_file_picker(
             format!("Path: {}", picker.current_dir.display()),
             theme.dim_style(),
         )),
-    ]);
+    ])
+    .style(theme.panel_style());
     f.render_widget(footer, chunks[1]);
 }
 
@@ -73,15 +83,28 @@ pub fn draw_device_select(
     nodes: &[neuralink_shared::NodeInfo],
     selected: usize,
     path_count: usize,
+    trusted_ids: &HashSet<DeviceId>,
+    connecting: bool,
 ) {
+    let title = if connecting {
+        " CONNECTING — Esc: CANCEL "
+    } else {
+        " SELECT TARGET DEVICE — Enter: SEND · Esc: BACK "
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(theme.border_style())
-        .title(" SELECT TARGET DEVICE — Enter: SEND · Esc: BACK ");
+        .style(theme.panel_style())
+        .title(title);
     let inner = block.inner(area);
     f.render_widget(block, area);
 
-    let items: Vec<ListItem> = if nodes.is_empty() {
+    let items: Vec<ListItem> = if connecting {
+        vec![ListItem::new(Span::styled(
+            "Establishing encrypted QUIC uplink...",
+            theme.label_style(),
+        ))]
+    } else if nodes.is_empty() {
         vec![ListItem::new(Span::styled(
             "No devices found — run scan or wait for discovery",
             theme.warn_style(),
@@ -92,18 +115,28 @@ pub fn draw_device_select(
             .enumerate()
             .map(|(i, n)| {
                 let cursor = if i == selected { "▶" } else { " " };
+                let paired = trusted_ids.contains(&n.device_id);
+                let trust = if paired { "[paired]" } else { "[unpaired]" };
                 let style = if i == selected {
-                    Style::default().fg(theme.cyan()).add_modifier(Modifier::BOLD)
+                    Style::default()
+                        .fg(theme.cyan())
+                        .bg(theme.panel_bg())
+                        .add_modifier(Modifier::BOLD)
+                } else if !paired {
+                    theme.warn_style()
                 } else {
                     theme.value_style()
                 };
-                ListItem::new(format!("{} {}", cursor, n.list_label())).style(style)
+                ListItem::new(format!("{} {} {}", cursor, n.list_label(), trust)).style(style)
             })
             .collect()
     };
 
     let list = List::new(items).block(
-        Block::default().borders(Borders::NONE).title(format!(" Sending {} item(s) ", path_count)),
+        Block::default()
+            .borders(Borders::NONE)
+            .style(theme.panel_style())
+            .title(format!(" Sending {} item(s) ", path_count)),
     );
     f.render_widget(list, inner);
 }

@@ -356,8 +356,8 @@ pair accept XXXX-XXXX
 **Option A — file picker (easiest):**
 
 1. Press **F2** on sender
-2. Select file(s) with **Space**, **F10** to confirm
-3. Pick target device, **Enter**
+2. Select file(s) with **Space**, **F10** (or **Ctrl+Enter** on Linux if F10 is not recognized) to confirm
+3. Pick target device — `[paired]` / `[unpaired]` labels show trust status — **Enter** to send
 4. On receiver: **Y** to accept (unless auto-accept for trusted peers)
 
 **Option B — command line:**
