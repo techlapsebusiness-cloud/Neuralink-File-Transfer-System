@@ -97,7 +97,7 @@ async fn run_tui(mut runtime: NeuralinkRuntime) -> anyhow::Result<()> {
                     }
                 } else {
                     match key.code {
-                        KeyCode::F(2) => runtime.open_file_picker(),
+                        KeyCode::F(2) => runtime.open_device_select_for_share(),
                         KeyCode::Enter => {
                             let input = {
                                 let ui = runtime.ui_state.read();
@@ -147,7 +147,6 @@ async fn run_tui(mut runtime: NeuralinkRuntime) -> anyhow::Result<()> {
         if last_tick.elapsed() >= tick_rate {
             runtime.write_ui(|ui| {
                 ui.tick += 1;
-                ui.scanline_offset = (ui.scanline_offset + 1) % 8;
                 if !ui.boot_complete {
                     ui.boot_frame += 1;
                     if ui.boot_frame >= 60 {

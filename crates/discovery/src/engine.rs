@@ -8,6 +8,7 @@ use neuralink_shared::{
 };
 use parking_lot::RwLock;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -30,6 +31,8 @@ pub struct DiscoveryEngine {
     shutdown: tokio::sync::watch::Sender<bool>,
     control_tx: mpsc::UnboundedSender<DiscoveryControl>,
     control_rx: std::sync::Mutex<Option<mpsc::UnboundedReceiver<DiscoveryControl>>>,
+    active: Arc<AtomicBool>,
+    started: Arc<AtomicBool>,
 }
 
 impl DiscoveryEngine {
@@ -60,7 +63,25 @@ impl DiscoveryEngine {
             shutdown,
             control_tx,
             control_rx: std::sync::Mutex::new(Some(control_rx)),
+            active: Arc::new(AtomicBool::new(false)),
+            started: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::Relaxed)
+    }
+
+    pub fn is_started(&self) -> bool {
+        self.started.load(Ordering::Relaxed)
+    }
+
+    pub fn pause(&self) {
+        self.active.store(false, Ordering::Relaxed);
+    }
+
+    pub fn resume(&self) {
+        self.active.store(true, Ordering::Relaxed);
     }
 
     pub fn local_node(&self) -> NodeInfo {
@@ -120,11 +141,15 @@ impl DiscoveryEngine {
             return Ok(());
         }
 
+        self.active.store(true, Ordering::Relaxed);
+        self.started.store(true, Ordering::Relaxed);
+
         let control_rx = self.control_rx.lock().unwrap().take().ok_or_else(|| {
             neuralink_shared::NeuralinkError::Discovery("discovery already started".into())
         })?;
 
         let shutdown_rx = self.shutdown.subscribe();
+        let active = self.active.clone();
 
         let mdns_on = mdns_enabled;
         let mc_on = multicast_enabled;
@@ -149,8 +174,9 @@ impl DiscoveryEngine {
                 let local = self.local_node.clone();
                 let nodes = self.nodes.clone();
                 let tx = event_tx.clone();
+                let active = active.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = run_mdns(local, nodes, tx, mdns_ctrl_rx).await {
+                    if let Err(e) = run_mdns(local, nodes, tx, mdns_ctrl_rx, active).await {
                         warn!(error = %e, "mDNS discovery error");
                     }
                 });
@@ -161,8 +187,10 @@ impl DiscoveryEngine {
                 let nodes = self.nodes.clone();
                 let tx = event_tx.clone();
                 let mut shutdown = shutdown_rx.clone();
+                let active = active.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = run_multicast(local, nodes, tx, &mut shutdown, mc_ctrl_rx).await
+                    if let Err(e) =
+                        run_multicast(local, nodes, tx, &mut shutdown, mc_ctrl_rx, active).await
                     {
                         warn!(error = %e, "multicast discovery error");
                     }
@@ -173,9 +201,13 @@ impl DiscoveryEngine {
         // Prune stale nodes
         let nodes = self.nodes.clone();
         let tx = event_tx.clone();
+        let active = active.clone();
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(HEARTBEAT_INTERVAL_SECS)).await;
+                if !active.load(Ordering::Relaxed) {
+                    continue;
+                }
                 let now = Utc::now();
                 nodes.retain(|_, node| {
                     let alive = (now - node.last_seen).num_seconds() < NODE_TIMEOUT_SECS as i64;
@@ -252,6 +284,7 @@ async fn run_mdns(
     nodes: NodeMap,
     tx: mpsc::UnboundedSender<DiscoveryEvent>,
     mut control: mpsc::UnboundedReceiver<DiscoveryControl>,
+    active: Arc<AtomicBool>,
 ) -> neuralink_shared::Result<()> {
     let mdns = ServiceDaemon::new()
         .map_err(|e| neuralink_shared::NeuralinkError::Discovery(e.to_string()))?;
@@ -265,10 +298,18 @@ async fn run_mdns(
 
     info!("mDNS discovery active");
     loop {
+        if !active.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            continue;
+        }
+
         tokio::select! {
             cmd = control.recv() => {
                 match cmd {
                     Some(DiscoveryControl::TriggerScan) | Some(DiscoveryControl::RefreshAdvertisement) => {
+                        if !active.load(Ordering::Relaxed) {
+                            continue;
+                        }
                         local.write().addresses = neuralink_shared::net::local_lan_addresses();
                         let _ = mdns.unregister(&registered.get_fullname());
                         registered = register_mdns(&mdns, &local.read())?;
@@ -278,6 +319,9 @@ async fn run_mdns(
                 }
             }
             event = receiver.recv_async() => {
+                if !active.load(Ordering::Relaxed) {
+                    continue;
+                }
                 match event {
                     Ok(mdns_sd::ServiceEvent::ServiceResolved(info)) => {
                         if let Some(node) = parse_mdns_service(&info) {
@@ -351,6 +395,7 @@ async fn run_multicast(
     tx: mpsc::UnboundedSender<DiscoveryEvent>,
     shutdown: &mut tokio::sync::watch::Receiver<bool>,
     mut control: mpsc::UnboundedReceiver<DiscoveryControl>,
+    active: Arc<AtomicBool>,
 ) -> neuralink_shared::Result<()> {
     let beacon = MulticastBeacon::bind().await?;
     let mut buf = vec![0u8; 65536];
@@ -360,12 +405,16 @@ async fn run_multicast(
     let recv_beacon = beacon;
 
     let send_local = local.clone();
+    let send_active = active.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 _ = interval.tick() => {
+                    if !send_active.load(Ordering::Relaxed) {
+                        continue;
+                    }
                     {
                         let mut l = send_local.write();
                         l.addresses = neuralink_shared::net::local_lan_addresses();
@@ -378,6 +427,9 @@ async fn run_multicast(
                 cmd = control.recv() => {
                     match cmd {
                         Some(DiscoveryControl::TriggerScan) | Some(DiscoveryControl::RefreshAdvertisement) => {
+                            if !send_active.load(Ordering::Relaxed) {
+                                continue;
+                            }
                             {
                                 let mut l = send_local.write();
                                 l.addresses = neuralink_shared::net::local_lan_addresses();
@@ -395,6 +447,16 @@ async fn run_multicast(
     });
 
     loop {
+        if !active.load(Ordering::Relaxed) {
+            tokio::select! {
+                _ = shutdown.changed() => {
+                    if *shutdown.borrow() { break; }
+                }
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+            }
+            continue;
+        }
+
         tokio::select! {
             _ = shutdown.changed() => {
                 if *shutdown.borrow() { break; }
@@ -420,4 +482,24 @@ async fn run_multicast(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pause_and_resume_toggle_active() {
+        let engine = DiscoveryEngine::new(
+            DeviceId::new(),
+            "test-host".into(),
+            None,
+            DEFAULT_QUIC_PORT,
+        );
+        assert!(!engine.is_active());
+        engine.resume();
+        assert!(engine.is_active());
+        engine.pause();
+        assert!(!engine.is_active());
+    }
 }

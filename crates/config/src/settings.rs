@@ -38,7 +38,6 @@ impl AppSettings {
 #[serde(default)]
 pub struct UiSettings {
     pub theme: ThemeId,
-    pub show_scanlines: bool,
     pub animation_fps: u8,
     pub boot_animation: bool,
 }
@@ -47,7 +46,6 @@ impl Default for UiSettings {
     fn default() -> Self {
         Self {
             theme: ThemeId::Jarvis,
-            show_scanlines: true,
             animation_fps: 60,
             boot_animation: true,
         }

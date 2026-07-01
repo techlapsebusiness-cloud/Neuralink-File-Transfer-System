@@ -147,6 +147,10 @@ impl FilePickerState {
     pub fn has_selection(&self) -> bool {
         !self.checked.is_empty()
     }
+
+    pub fn merge_checked_into(&self, session: &mut crate::send_session::SendSession) {
+        session.add_paths(&self.selected_paths());
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

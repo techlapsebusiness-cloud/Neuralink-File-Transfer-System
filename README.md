@@ -1,4 +1,4 @@
-# NEURALINK Terminal Transfer
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      # NEURALINK Terminal Transfer
 
 **Project Codename:** NEURALINK TERMINAL TRANSFER
 
@@ -14,7 +14,7 @@ A production-grade, cinematic terminal-based LAN file transfer system. Encrypted
 
 ## Features
 
-- **Cinematic TUI** — ratatui HUD with boot sequence, scanlines, live stats
+- **Cinematic TUI** — ratatui HUD with boot sequence, animated discovery status, live stats
 - **QUIC + TLS** — quinn + rustls, multiplexed encrypted streams
 - **LAN Discovery** — mDNS (`_neuralink._udp.local.`) + UDP multicast fallback
 - **Resumable transfers** — chunked file-by-file streaming (no folder zip)
@@ -49,9 +49,11 @@ cargo run -p neuralink-terminal --release
 
 | Command / Key | Description |
 |---------------|-------------|
-| **F2** or `pick` / `send` | Open multi-select file navigator |
-| `send ./data to laptop` | Transfer file/folder by path |
-| `scan` | Refresh LAN discovery |
+| **F2** or `pick` / `send` | Start share wizard — pick device (1-9), then files |
+| `send ./data to laptop` | Transfer file/folder by path (direct, no wizard) |
+| `scan` | Refresh LAN discovery (discovery pulse) |
+| `scan start` / `scan resume` | Resume discovery service |
+| `scan stop` | Pause discovery service |
 | `pair rog-laptop` | Start pairing (passphrase shown) |
 | `pair accept CODE` | On receiver: arm passphrase before initiator connects |
 | `devices` | List discovered nodes |
@@ -61,7 +63,9 @@ cargo run -p neuralink-terminal --release
 | `help` | Command reference |
 | `Ctrl+C` / `Esc` | Quit (dashboard) |
 
-**File navigator:** `↑/↓` move · `Space` toggle · `Enter` open dir · **F10** send selected · `a` select all · `c` clear
+**Share wizard:** **F2** → press **1-9** to pick device → file navigator opens → **F10** review → **x** remove · **F2** add more · **F10** share
+
+**File navigator:** `↑/↓` move · `Space` toggle · `Enter` open dir · **F10** review · `a` select all · `c` clear
 
 **Matrix overlay:** appears automatically during send/receive; `Esc` when complete
 

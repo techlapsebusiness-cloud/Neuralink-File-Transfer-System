@@ -1,4 +1,4 @@
-//! Chunk checkpoint persistence for resumable transfers.
+-- Chunk checkpoint persistence for resumable transfers.
 
 CREATE TABLE IF NOT EXISTS transfer_chunks (
     transfer_id TEXT NOT NULL,

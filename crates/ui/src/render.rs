@@ -2,8 +2,9 @@ use crate::app::{UiApp, UiMode};
 use crate::file_picker_view::{draw_device_select, draw_file_picker};
 use crate::layout::compute;
 use crate::matrix::draw_matrix;
+use crate::send_review_view::draw_send_review;
 use crate::theme::UiTheme;
-use crate::widgets::{draw_boot, draw_hud, draw_scanlines, draw_transfer_history};
+use crate::widgets::{draw_boot, draw_hud, draw_transfer_history};
 use ratatui::widgets::Block;
 use ratatui::Frame;
 
@@ -28,7 +29,13 @@ pub fn draw(f: &mut Frame, app: &UiApp) {
         }
         UiMode::FilePicker => {
             if let Some(ref picker) = app.state.file_picker {
-                draw_file_picker(f, area, &app.theme, picker);
+                draw_file_picker(
+                    f,
+                    area,
+                    &app.theme,
+                    picker,
+                    app.state.send_session.as_ref(),
+                );
             }
         }
         UiMode::DeviceSelect => {
@@ -38,10 +45,16 @@ pub fn draw(f: &mut Frame, app: &UiApp) {
                 &app.theme,
                 &app.state.nodes,
                 app.state.device_select_index,
-                app.state.pending_send_paths.len(),
                 &app.state.trusted_device_ids,
                 app.state.send_connecting,
+                app.state.discovery_status,
+                app.state.tick,
             );
+        }
+        UiMode::SendReview => {
+            if let Some(ref session) = app.state.send_session {
+                draw_send_review(f, area, &app.theme, session);
+            }
         }
         UiMode::TransferHistory => {
             draw_transfer_history(f, area, &app.theme, &app.state.transfer_history);
@@ -49,9 +62,6 @@ pub fn draw(f: &mut Frame, app: &UiApp) {
         UiMode::Dashboard => {
             let layout = compute(area);
             draw_hud(f, &app.theme, &layout, &app.state);
-            if app.show_scanlines && app.state.layout_mode == crate::app::LayoutMode::Full {
-                draw_scanlines(f, area, app.state.scanline_offset, &app.theme);
-            }
         }
     }
 }

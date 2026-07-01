@@ -1,4 +1,7 @@
-use crate::app::{LayoutMode, TransferHistoryEntry};
+use crate::app::{DiscoveryUiStatus, LayoutMode, TransferHistoryEntry};
+use crate::discovery_indicator::{
+    discovery_empty_message, discovery_panel_title, discovery_status_line,
+};
 use crate::layout::HudLayout;
 use crate::theme::UiTheme;
 use neuralink_shared::{EventLogEntry, LogLevel, NodeInfo, TransferProgress, APP_NAME};
@@ -32,21 +35,6 @@ pub fn draw_boot(
     f.render_widget(p, area);
 }
 
-pub fn draw_scanlines(f: &mut Frame, area: ratatui::layout::Rect, offset: u32, theme: &UiTheme) {
-    let mut lines = Vec::new();
-    let h = area.height;
-    for y in 0..h {
-        if (y as u32 + offset) % 4 == 0 {
-            lines
-                .push(Line::from(Span::styled("─".repeat(area.width as usize), theme.dim_style())));
-        } else {
-            lines.push(Line::from(""));
-        }
-    }
-    let p = Paragraph::new(lines);
-    f.render_widget(p, area);
-}
-
 pub fn draw_hud(f: &mut Frame, theme: &UiTheme, layout: &HudLayout, state: &crate::app::AppState) {
     if state.layout_mode == LayoutMode::Minimal {
         let msg = Paragraph::new(vec![
@@ -62,7 +50,6 @@ pub fn draw_hud(f: &mut Frame, theme: &UiTheme, layout: &HudLayout, state: &crat
     }
 
     let log_limit = if state.layout_mode == LayoutMode::Compact { 3 } else { 50 };
-    let show_scanlines_extra = state.layout_mode == LayoutMode::Full;
     // Header
     let header = Paragraph::new(vec![Line::from(vec![
         Span::styled("◆ ", Style::default().fg(theme.cyan())),
@@ -90,8 +77,10 @@ pub fn draw_hud(f: &mut Frame, theme: &UiTheme, layout: &HudLayout, state: &crat
             )
         })
         .unwrap_or_default();
+    let discovery_line = discovery_status_line(state.discovery_status, state.tick);
     let status_text = format!(
-        "NETWORK: ENCRYPTED QUIC │ NODES: {} online / {} │ TRANSFERS: {} active │ UP: {}s │ {}{}",
+        "{} │ NETWORK: ENCRYPTED QUIC │ NODES: {} online / {} │ TRANSFERS: {} active │ UP: {}s │ {}{}",
+        discovery_line,
         online,
         state.nodes.len(),
         state.transfers.len(),
@@ -105,12 +94,21 @@ pub fn draw_hud(f: &mut Frame, theme: &UiTheme, layout: &HudLayout, state: &crat
     f.render_widget(status, layout.status);
 
     // Discovery
-    let device_items: Vec<ListItem> = if state.nodes.is_empty() {
-        vec![ListItem::new(Span::styled("Scanning LAN... no nodes detected", theme.dim_style()))]
-    } else {
-        state.nodes.iter().map(|n| node_item(n, theme)).collect()
+    let discovery_title = discovery_panel_title(state.discovery_status, state.tick);
+    let empty_style = match state.discovery_status {
+        DiscoveryUiStatus::Online => theme.success_style(),
+        DiscoveryUiStatus::Scanning => Style::default().fg(theme.cyan()),
+        DiscoveryUiStatus::Stopped => theme.warn_style(),
     };
-    let discovery = List::new(device_items).block(panel_block(" DEVICE DISCOVERY ", theme));
+    let device_items: Vec<ListItem> = if state.nodes.is_empty() {
+        vec![ListItem::new(Span::styled(
+            discovery_empty_message(state.discovery_status, state.tick),
+            empty_style,
+        ))]
+    } else {
+        state.nodes.iter().enumerate().map(|(i, n)| node_item(n, i, theme)).collect()
+    };
+    let discovery = List::new(device_items).block(panel_block(&discovery_title, theme));
     f.render_widget(discovery, layout.discovery);
 
     // Transfers
@@ -171,8 +169,6 @@ pub fn draw_hud(f: &mut Frame, theme: &UiTheme, layout: &HudLayout, state: &crat
                 .title(" COMMAND TERMINAL "),
         );
     f.render_widget(cmd, layout.command);
-
-    let _ = show_scanlines_extra;
 
     if let Some(ref qr) = state.pairing_qr {
         draw_pairing_qr(f, theme, qr, state.pairing_pending.as_deref());
@@ -269,9 +265,14 @@ fn panel_block<'a>(title: &'a str, theme: &UiTheme) -> Block<'a> {
         .title(title)
 }
 
-fn node_item(node: &NodeInfo, theme: &UiTheme) -> ListItem<'static> {
+fn node_item(node: &NodeInfo, index: usize, theme: &UiTheme) -> ListItem<'static> {
     let status = if node.is_online() { "●" } else { "○" };
-    let line = format!("{} {}", status, node.list_label());
+    let prefix = if index < 9 {
+        format!("[{}] ", index + 1)
+    } else {
+        String::new()
+    };
+    let line = format!("{}{} {}", prefix, status, node.list_label());
     let style = if node.is_online() {
         theme.value_style()
     } else {

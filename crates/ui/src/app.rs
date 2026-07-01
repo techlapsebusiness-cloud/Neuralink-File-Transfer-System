@@ -1,6 +1,7 @@
 use crate::boot::BootScreen;
 use crate::file_picker::FilePickerState;
 use crate::matrix::MatrixTransferState;
+use crate::send_session::SendSession;
 use crate::theme::UiTheme;
 use neuralink_shared::{
     DeviceId, EventLogEntry, LogLevel, NetworkStats, NodeInfo, SystemMessage, TransferManifest,
@@ -8,16 +9,26 @@ use neuralink_shared::{
 };
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
 const MAX_LOG: usize = 500;
 const MAX_HISTORY: usize = 100;
+const DISCOVERY_PULSE: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoveryUiStatus {
+    Stopped,
+    Online,
+    Scanning,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiMode {
     Dashboard,
     FilePicker,
     DeviceSelect,
+    SendReview,
     MatrixTransfer,
     TransferHistory,
 }
@@ -52,11 +63,13 @@ pub struct AppState {
     pub history_index: Option<usize>,
     pub system_messages: VecDeque<SystemMessage>,
     pub network_stats: NetworkStats,
-    pub scanline_offset: u32,
     pub tick: u64,
+    pub discovery_status: DiscoveryUiStatus,
+    pub discovery_pulse_until: Option<Instant>,
     pub status_line: String,
     pub pairing_pending: Option<String>,
     pub file_picker: Option<FilePickerState>,
+    pub send_session: Option<SendSession>,
     pub pending_send_paths: Vec<PathBuf>,
     pub device_select_index: usize,
     pub matrix: Option<MatrixTransferState>,
@@ -98,11 +111,13 @@ impl Default for AppState {
                 completed_transfers: 0,
                 uptime_secs: 0,
             },
-            scanline_offset: 0,
             tick: 0,
-            status_line: "SYSTEM ONLINE — F2: file picker".into(),
+            discovery_status: DiscoveryUiStatus::Stopped,
+            discovery_pulse_until: None,
+            status_line: "SYSTEM ONLINE — F2: share files".into(),
             pairing_pending: None,
             file_picker: None,
+            send_session: None,
             pending_send_paths: Vec::new(),
             device_select_index: 0,
             matrix: None,
@@ -132,11 +147,13 @@ impl Clone for AppState {
             history_index: self.history_index,
             system_messages: self.system_messages.clone(),
             network_stats: self.network_stats.clone(),
-            scanline_offset: self.scanline_offset,
             tick: self.tick,
+            discovery_status: self.discovery_status,
+            discovery_pulse_until: self.discovery_pulse_until,
             status_line: self.status_line.clone(),
             pairing_pending: self.pairing_pending.clone(),
             file_picker: self.file_picker.clone(),
+            send_session: self.send_session.clone(),
             pending_send_paths: self.pending_send_paths.clone(),
             device_select_index: self.device_select_index,
             matrix: self.matrix.clone(),
@@ -236,11 +253,38 @@ impl AppState {
     pub fn exit_matrix(&mut self) {
         self.matrix = None;
         self.ui_mode = UiMode::Dashboard;
+        self.clear_send_session();
     }
 
     pub fn open_file_picker(&mut self, picker: FilePickerState) {
         self.file_picker = Some(picker);
         self.ui_mode = UiMode::FilePicker;
+    }
+
+    pub fn enter_device_select_for_share(&mut self) {
+        self.device_select_index = 0;
+        self.pending_send_paths.clear();
+        self.ui_mode = UiMode::DeviceSelect;
+    }
+
+    pub fn bind_target_and_open_picker(&mut self, target: NodeInfo, picker: FilePickerState) {
+        self.send_session = Some(SendSession::new(target.clone()));
+        self.status_line = format!("Sharing to {} — select files", target.display_name());
+        self.open_file_picker(picker);
+    }
+
+    pub fn enter_send_review(&mut self) {
+        if let Some(ref mut session) = self.send_session {
+            session.review_index = 0;
+            session.mark_preview_loading();
+        }
+        self.ui_mode = UiMode::SendReview;
+    }
+
+    pub fn clear_send_session(&mut self) {
+        self.send_session = None;
+        self.pending_send_paths.clear();
+        self.status_line = "SYSTEM ONLINE — F2: share files".into();
     }
 
     pub fn open_device_select(&mut self, paths: Vec<PathBuf>) {
@@ -272,28 +316,50 @@ impl AppState {
         }
         self.pairing_qr = None;
     }
+
+    pub fn begin_discovery_pulse(&mut self) {
+        self.discovery_status = DiscoveryUiStatus::Scanning;
+        self.discovery_pulse_until = Some(Instant::now() + DISCOVERY_PULSE);
+    }
+
+    pub fn sync_discovery_status(&mut self, services_started: bool, active: bool) {
+        if !services_started {
+            self.discovery_status = DiscoveryUiStatus::Stopped;
+            self.discovery_pulse_until = None;
+            return;
+        }
+        if let Some(until) = self.discovery_pulse_until {
+            if Instant::now() < until {
+                self.discovery_status = DiscoveryUiStatus::Scanning;
+                return;
+            }
+            self.discovery_pulse_until = None;
+        }
+        self.discovery_status = if active {
+            DiscoveryUiStatus::Online
+        } else {
+            DiscoveryUiStatus::Stopped
+        };
+    }
 }
 
 pub struct UiApp {
     pub state: AppState,
     pub theme: UiTheme,
-    pub show_scanlines: bool,
     pub boot: BootScreen,
 }
 
 impl UiApp {
-    pub fn new(theme: UiTheme, show_scanlines: bool, boot_animation: bool) -> Self {
+    pub fn new(theme: UiTheme, boot_animation: bool) -> Self {
         Self {
             state: AppState::default(),
             theme,
-            show_scanlines,
             boot: BootScreen::new(boot_animation),
         }
     }
 
     pub fn on_tick(&mut self) {
         self.state.tick += 1;
-        self.state.scanline_offset = (self.state.scanline_offset + 1) % 8;
         if !self.state.boot_complete {
             self.state.boot_frame += 1;
             if self.boot.advance(self.state.boot_frame) {

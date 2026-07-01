@@ -14,10 +14,10 @@ use neuralink_shared::{
     TransferProgress, TransferStatus,
 };
 use neuralink_storage::{repository::Repository, Database};
-use neuralink_transfer_engine::TransferEngine;
+use neuralink_transfer_engine::{build_combined_manifest, TransferEngine};
 use neuralink_ui::{
-    AppState, FilePickerAction, FilePickerState, TransferApprovalPending, TransferHistoryEntry,
-    UiApp, UiMode, UiTheme,
+    device_index_from_number_key, AppState, FilePickerAction, FilePickerState, StagedRow,
+    TransferApprovalPending, TransferHistoryEntry, UiApp, UiMode, UiTheme,
 };
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -109,7 +109,7 @@ impl NeuralinkRuntime {
 
         let theme = Theme::resolve(settings.ui.theme);
         let ui_theme = UiTheme::from_config(theme);
-        let ui_app = UiApp::new(ui_theme, settings.ui.show_scanlines, settings.ui.boot_animation);
+        let ui_app = UiApp::new(ui_theme, settings.ui.boot_animation);
         let ui_state = Arc::new(parking_lot::RwLock::new(ui_app.state));
 
         let audio = Arc::new(AudioSystem::new(settings.audio.clone()));
@@ -172,7 +172,6 @@ impl NeuralinkRuntime {
         let theme = Theme::resolve(self.settings.ui.theme);
         let mut app = UiApp::new(
             UiTheme::from_config(theme),
-            self.settings.ui.show_scanlines,
             self.settings.ui.boot_animation,
         );
         app.state = state;
@@ -181,6 +180,9 @@ impl NeuralinkRuntime {
 
     pub fn sync_ui_from_services(&self) {
         let state = self.state.read();
+        let services_started =
+            self.settings.network.discovery_enabled && state.discovery.is_started();
+        let active = state.discovery.is_active();
         let mut ui = self.ui_state.write();
         if ui.ui_mode == UiMode::Dashboard {
             ui.nodes = state.discovery.list_nodes();
@@ -197,6 +199,7 @@ impl NeuralinkRuntime {
             .map(|d| d.device_id)
             .collect();
         ui.network_stats.uptime_secs = state.uptime_secs();
+        ui.sync_discovery_status(services_started, active);
     }
 
     pub fn write_ui<F: FnOnce(&mut AppState)>(&self, f: F) {
@@ -204,12 +207,209 @@ impl NeuralinkRuntime {
         f(&mut ui);
     }
 
-    pub fn open_file_picker(&self) {
+    pub fn open_device_select_for_share(&self) {
+        self.sync_ui_from_services();
+        self.write_ui(|ui| {
+            ui.enter_device_select_for_share();
+            ui.log(LogLevel::System, "Select a device to share files (press 1-9)");
+        });
+    }
+
+    pub fn open_file_picker_for_session(&self) {
         let picker = FilePickerState::from_settings(&self.settings.transfer);
         self.write_ui(|ui| {
-            ui.open_file_picker(picker);
-            ui.log(LogLevel::System, "File navigator opened (F2)");
+            ui.file_picker = Some(picker);
+            ui.ui_mode = UiMode::FilePicker;
         });
+    }
+
+    fn refresh_send_preview(&self) {
+        let paths = {
+            let ui = self.ui_state.read();
+            ui.send_session
+                .as_ref()
+                .map(|s| s.staged_paths.clone())
+                .unwrap_or_default()
+        };
+        if paths.is_empty() {
+            self.write_ui(|ui| {
+                if let Some(ref mut session) = ui.send_session {
+                    session.set_preview_ok(0, 0, Vec::new());
+                }
+            });
+            return;
+        }
+
+        let max_bytes = self.settings.transfer.max_transfer_bytes;
+        let ui = self.ui_state.clone();
+        tokio::task::spawn_blocking(move || {
+            match build_combined_manifest(0, &paths, max_bytes) {
+                Ok(manifest) => {
+                    let mut rows = Vec::with_capacity(paths.len());
+                    for path in &paths {
+                        let sub = build_combined_manifest(0, std::slice::from_ref(path), 0);
+                        let (size_bytes, expanded_files) = match sub {
+                            Ok(s) => (s.total_bytes, s.files.len() as u32),
+                            Err(_) => (0, 0),
+                        };
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| path.display().to_string());
+                        rows.push(StagedRow {
+                            path: path.clone(),
+                            name,
+                            is_dir: path.is_dir(),
+                            size_bytes,
+                            expanded_files,
+                        });
+                    }
+                    ui.write().send_session.as_mut().map(|session| {
+                        session.set_preview_ok(manifest.total_bytes, manifest.files.len() as u32, rows);
+                    });
+                }
+                Err(e) => {
+                    ui.write().send_session.as_mut().map(|session| {
+                        session.set_preview_error(e.to_string());
+                    });
+                }
+            }
+        });
+    }
+
+    async fn bind_send_target(&self, peer: neuralink_shared::NodeInfo) -> Result<()> {
+        if self.settings.security.require_pairing {
+            let trusted = self.state.read().pairing.is_trusted(&peer.device_id);
+            if !trusted {
+                self.write_ui(|ui| {
+                    ui.log(
+                        LogLevel::Error,
+                        format!(
+                            "peer {} is not paired — run `pair {}` first",
+                            peer.display_name(),
+                            peer.hostname
+                        ),
+                    );
+                    ui.ai_message(format!("Pair first: pair {}", peer.hostname));
+                });
+                return Ok(());
+            }
+        }
+
+        let pending = {
+            let ui = self.ui_state.read();
+            ui.pending_send_paths.clone()
+        };
+        let picker = FilePickerState::from_settings(&self.settings.transfer);
+        let display = peer.display_name();
+        let peer_for_bind = peer.clone();
+        self.write_ui(|ui| {
+            ui.bind_target_and_open_picker(peer_for_bind, picker);
+            if !pending.is_empty() {
+                if let Some(ref mut session) = ui.send_session {
+                    session.add_paths(&pending);
+                    session.mark_preview_loading();
+                }
+                ui.pending_send_paths.clear();
+                ui.ui_mode = UiMode::SendReview;
+            }
+            ui.log(
+                LogLevel::System,
+                format!("Connected to {} — select files to share", display),
+            );
+            if ui.ui_mode == UiMode::SendReview {
+                ui.ai_message("Review staged files, then F10 to share.");
+            } else {
+                ui.ai_message("File navigator opened — select files, then F10 to review.");
+            }
+        });
+        if self.ui_state.read().ui_mode == UiMode::SendReview {
+            self.refresh_send_preview();
+        }
+        Ok(())
+    }
+
+    async fn try_bind_device_at_index(&self, index: usize) -> Result<()> {
+        let peer = {
+            let ui = self.ui_state.read();
+            ui.nodes.get(index).cloned()
+        };
+        if let Some(peer) = peer {
+            self.bind_send_target(peer).await?;
+        }
+        Ok(())
+    }
+
+    async fn confirm_picker_to_review(&self) {
+        let staged_after = {
+            let mut ui = self.ui_state.write();
+            if ui.file_picker.is_none() {
+                return;
+            }
+            let paths_to_add = ui
+                .file_picker
+                .as_ref()
+                .filter(|p| p.has_selection())
+                .map(|p| p.selected_paths());
+            if let Some(paths) = paths_to_add {
+                if let Some(ref mut session) = ui.send_session {
+                    session.add_paths(&paths);
+                }
+                if let Some(ref mut picker) = ui.file_picker {
+                    picker.clear_checks();
+                }
+            }
+            ui.send_session
+                .as_ref()
+                .map(|s| s.staged_paths.len())
+                .unwrap_or(0)
+        };
+
+        if staged_after == 0 {
+            self.write_ui(|ui| {
+                ui.log(
+                    LogLevel::Warn,
+                    "No files staged — use Space to check items, then F10",
+                );
+            });
+            return;
+        }
+
+        self.write_ui(|ui| {
+            ui.enter_send_review();
+            ui.log(
+                LogLevel::System,
+                format!("Review {} staged item(s) before sharing", staged_after),
+            );
+        });
+        self.refresh_send_preview();
+    }
+
+    async fn share_from_review(&self) -> Result<()> {
+        let (paths, peer, can_share) = {
+            let ui = self.ui_state.read();
+            let Some(ref session) = ui.send_session else {
+                return Ok(());
+            };
+            (
+                session.staged_paths.clone(),
+                session.target.clone(),
+                session.can_share(),
+            )
+        };
+
+        if !can_share {
+            self.write_ui(|ui| {
+                ui.log(LogLevel::Warn, "Cannot share — fix staging errors first");
+            });
+            return Ok(());
+        }
+
+        self.start_send_paths(paths, peer).await
+    }
+
+    pub fn open_file_picker(&self) {
+        self.open_device_select_for_share();
     }
 
     pub async fn start_services(&mut self) -> Result<()> {
@@ -288,9 +488,18 @@ impl NeuralinkRuntime {
         });
 
         self.write_ui(|ui| {
-            ui.log(LogLevel::System, "Discovery services online");
-            ui.ai_message("LAN scan active. F2 to open file navigator.");
+            if self.settings.network.discovery_enabled {
+                ui.sync_discovery_status(true, true);
+                ui.log(LogLevel::System, "Discovery services online");
+                ui.ai_message("LAN scan active. F2 to open file navigator.");
+            } else {
+                ui.sync_discovery_status(false, false);
+                ui.log(LogLevel::Warn, "Discovery disabled in config");
+                ui.ai_message("Enable discovery in config.toml to find LAN peers.");
+            }
         });
+
+        self.sync_ui_from_services();
 
         Ok(())
     }
@@ -303,6 +512,13 @@ impl NeuralinkRuntime {
 
         match mode {
             UiMode::FilePicker => {
+                let has_staged = self
+                    .ui_state
+                    .read()
+                    .send_session
+                    .as_ref()
+                    .map(|s| s.has_staged_files())
+                    .unwrap_or(false);
                 let action = {
                     let mut ui = self.ui_state.write();
                     let Some(ref mut picker) = ui.file_picker else {
@@ -324,11 +540,15 @@ impl NeuralinkRuntime {
                             FilePickerAction::None
                         }
                         KeyCode::Enter => {
-                            if key.modifiers.contains(KeyModifiers::CONTROL) && picker.has_selection()
+                            let has_checks = picker.has_selection();
+                            if key.modifiers.contains(KeyModifiers::CONTROL) && (has_checks || has_staged)
                             {
                                 FilePickerAction::ConfirmSend
+                            } else if key.modifiers.contains(KeyModifiers::CONTROL) {
+                                FilePickerAction::NoSelection
                             } else {
-                                picker.activate()
+                                picker.activate();
+                                FilePickerAction::None
                             }
                         }
                         KeyCode::Backspace => {
@@ -348,7 +568,8 @@ impl NeuralinkRuntime {
                             FilePickerAction::None
                         }
                         KeyCode::F(10) => {
-                            if picker.has_selection() {
+                            let has_checks = picker.has_selection();
+                            if has_checks || has_staged {
                                 FilePickerAction::ConfirmSend
                             } else {
                                 FilePickerAction::NoSelection
@@ -360,28 +581,17 @@ impl NeuralinkRuntime {
                 match action {
                     FilePickerAction::Cancel => {
                         self.write_ui(|ui| {
-                            ui.ui_mode = UiMode::Dashboard;
-                            ui.file_picker = None;
+                            if ui.send_session.is_some() {
+                                ui.file_picker = None;
+                                ui.ui_mode = UiMode::DeviceSelect;
+                            } else {
+                                ui.ui_mode = UiMode::Dashboard;
+                                ui.file_picker = None;
+                            }
                         });
                     }
                     FilePickerAction::ConfirmSend => {
-                        let paths = self
-                            .ui_state
-                            .read()
-                            .file_picker
-                            .as_ref()
-                            .map(|p| p.selected_paths())
-                            .unwrap_or_default();
-                        if !paths.is_empty() {
-                            let count = paths.len();
-                            self.write_ui(|ui| {
-                                ui.open_device_select(paths);
-                                ui.log(
-                                    LogLevel::System,
-                                    format!("Select target device for {} file(s)", count),
-                                );
-                            });
-                        }
+                        self.confirm_picker_to_review().await;
                     }
                     FilePickerAction::NoSelection => {
                         self.write_ui(|ui| {
@@ -400,12 +610,14 @@ impl NeuralinkRuntime {
                         self.send_connect_cancel.store(true, Ordering::Relaxed);
                         self.write_ui(|ui| {
                             ui.send_connecting = false;
-                            ui.status_line = "SYSTEM ONLINE — F2: file picker".into();
+                            ui.clear_send_session();
                             ui.log(LogLevel::Warn, "Connection cancelled");
                         });
                     } else {
                         self.write_ui(|ui| {
-                            ui.ui_mode = UiMode::FilePicker;
+                            ui.ui_mode = UiMode::Dashboard;
+                            ui.file_picker = None;
+                            ui.clear_send_session();
                         });
                     }
                 }
@@ -423,37 +635,75 @@ impl NeuralinkRuntime {
                         }
                     });
                 }
+                KeyCode::Char(c) if device_index_from_number_key(c).is_some() => {
+                    if self.ui_state.read().send_connecting {
+                        return Ok(false);
+                    }
+                    let index = device_index_from_number_key(c).unwrap();
+                    self.write_ui(|ui| {
+                        if index < ui.nodes.len() {
+                            ui.device_select_index = index;
+                        }
+                    });
+                    let node_count = self.ui_state.read().nodes.len();
+                    if index < node_count {
+                        self.try_bind_device_at_index(index).await?;
+                    }
+                }
                 KeyCode::Enter => {
                     if self.ui_state.read().send_connecting {
                         return Ok(false);
                     }
-                    let (paths, idx) = {
-                        let ui = self.ui_state.read();
-                        (ui.pending_send_paths.clone(), ui.device_select_index)
-                    };
-                    if let Some(peer) = self.ui_state.read().nodes.get(idx).cloned() {
-                        if self.settings.security.require_pairing {
-                            let trusted = self.state.read().pairing.is_trusted(&peer.device_id);
-                            if !trusted {
-                                self.write_ui(|ui| {
-                                    ui.log(
-                                        LogLevel::Error,
-                                        format!(
-                                            "peer {} is not paired — run `pair {}` first",
-                                            peer.display_name(),
-                                            peer.hostname
-                                        ),
-                                    );
-                                    ui.ai_message(format!(
-                                        "Pair first: pair {}",
-                                        peer.hostname
-                                    ));
-                                });
-                                return Ok(false);
+                    let idx = self.ui_state.read().device_select_index;
+                    self.try_bind_device_at_index(idx).await?;
+                }
+                _ => {}
+            },
+            UiMode::SendReview => match key.code {
+                KeyCode::Esc => {
+                    self.open_file_picker_for_session();
+                }
+                KeyCode::Up => {
+                    self.write_ui(|ui| {
+                        if let Some(ref mut session) = ui.send_session {
+                            if session.review_index > 0 {
+                                session.review_index -= 1;
                             }
                         }
-                        let _ = self.start_send_paths(paths, peer).await;
+                    });
+                }
+                KeyCode::Down => {
+                    self.write_ui(|ui| {
+                        if let Some(ref mut session) = ui.send_session {
+                            if session.review_index + 1 < session.staged_paths.len() {
+                                session.review_index += 1;
+                            }
+                        }
+                    });
+                }
+                KeyCode::Char('x') | KeyCode::Char('X') | KeyCode::Delete => {
+                    let removed = {
+                        let mut ui = self.ui_state.write();
+                        let Some(ref mut session) = ui.send_session else {
+                            return Ok(false);
+                        };
+                        let idx = session.review_index;
+                        if session.remove_at(idx) {
+                            session.mark_preview_loading();
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if removed {
+                        self.refresh_send_preview();
                     }
+                }
+                KeyCode::F(2) => {
+                    self.open_file_picker_for_session();
+                }
+                KeyCode::F(10) | KeyCode::Enter => {
+                    self.share_from_review().await?;
                 }
                 _ => {}
             },
@@ -504,7 +754,7 @@ impl NeuralinkRuntime {
                         _ => {}
                     }
                 } else if key.code == KeyCode::F(2) {
-                    self.open_file_picker();
+                    self.open_device_select_for_share();
                 }
             }
         }
@@ -527,21 +777,64 @@ impl NeuralinkRuntime {
                     self.write_ui(|ui| ui.log(LogLevel::Error, e.to_string()));
                 }
             }
+            Command::Send { paths, target } if !paths.is_empty() && target.is_empty() => {
+                let path_bufs: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+                let has_session = self.ui_state.read().send_session.is_some();
+                if has_session {
+                    self.write_ui(|ui| {
+                        if let Some(ref mut session) = ui.send_session {
+                            session.add_paths(&path_bufs);
+                            session.mark_preview_loading();
+                        }
+                        ui.enter_send_review();
+                        ui.log(
+                            LogLevel::System,
+                            format!("Added {} path(s) to share staging", path_bufs.len()),
+                        );
+                    });
+                    self.refresh_send_preview();
+                } else {
+                    self.open_device_select_for_share();
+                    self.write_ui(|ui| {
+                        ui.pending_send_paths = path_bufs;
+                        ui.log(LogLevel::System, "Select a device first, then review staged paths");
+                    });
+                }
+            }
             Command::Send { paths, .. } if paths.is_empty() => {
-                self.open_file_picker();
+                self.open_device_select_for_share();
             }
             Command::Pick => {
-                self.open_file_picker();
+                self.open_device_select_for_share();
             }
             Command::Scan => {
+                self.state.read().discovery.resume();
                 self.audio.play_async(SoundEffect::ScanPing);
                 self.state.read().discovery.trigger_scan();
+                self.write_ui(|ui| ui.begin_discovery_pulse());
                 tokio::time::sleep(std::time::Duration::from_millis(800)).await;
                 self.sync_ui_from_services();
                 let count = self.state.read().discovery.list_nodes().len();
                 self.write_ui(|ui| {
                     ui.log(LogLevel::System, format!("Scan complete — {} peer(s) found", count));
                 });
+            }
+            Command::ScanStop => {
+                self.state.read().discovery.pause();
+                self.write_ui(|ui| {
+                    ui.discovery_pulse_until = None;
+                    ui.log(LogLevel::Warn, "Discovery stopped");
+                    ui.ai_message("LAN discovery paused. Run `scan start` to resume.");
+                });
+                self.sync_ui_from_services();
+            }
+            Command::ScanStart => {
+                self.state.read().discovery.resume();
+                self.write_ui(|ui| {
+                    ui.log(LogLevel::System, "Discovery resumed");
+                    ui.ai_message("LAN discovery active — listening for peers.");
+                });
+                self.sync_ui_from_services();
             }
             Command::Pair { target } if !target.is_empty() => {
                 if let Err(e) = self.execute_pair(target).await {
@@ -745,7 +1038,7 @@ impl NeuralinkRuntime {
                 Ok(c) => c,
                 Err(e) => {
                     ui.write().send_connecting = false;
-                    ui.write().status_line = "SYSTEM ONLINE — F2: file picker".into();
+                    ui.write().status_line = "SYSTEM ONLINE — F2: share files".into();
                     ui.write().log(LogLevel::Error, format!("Connection failed: {}", e));
                     audio.play_async(SoundEffect::Warning);
                     return;
@@ -755,7 +1048,7 @@ impl NeuralinkRuntime {
             ui.write().send_connecting = false;
             ui.write().ui_mode = UiMode::Dashboard;
             ui.write().file_picker = None;
-            ui.write().pending_send_paths.clear();
+            ui.write().clear_send_session();
             ui.write().log(
                 LogLevel::System,
                 format!("Matrix uplink to {} established", peer_name),

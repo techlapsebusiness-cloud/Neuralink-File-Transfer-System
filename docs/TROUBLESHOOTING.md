@@ -47,7 +47,7 @@
 ## High CPU usage
 
 - Lower `animation_fps` in config.
-- Disable scanlines: `show_scanlines = false`
+- Pause discovery when idle: `scan stop` command
 - Mute audio: `mute` command or `[audio] enabled = false`
 
 ## Debug mode

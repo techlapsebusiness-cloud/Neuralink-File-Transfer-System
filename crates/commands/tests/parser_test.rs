@@ -42,10 +42,10 @@ fn parse_identity_command() {
 }
 
 #[test]
-fn parse_name_command() {
+fn parse_scan_commands() {
     let p = CommandParser::new();
-    assert_eq!(
-        p.parse("name Jarvis Laptop").command,
-        Command::Name { nickname: "Jarvis Laptop".into() }
-    );
+    assert_eq!(p.parse("scan").command, Command::Scan);
+    assert_eq!(p.parse("scan stop").command, Command::ScanStop);
+    assert_eq!(p.parse("scan start").command, Command::ScanStart);
+    assert_eq!(p.parse("scan resume").command, Command::ScanStart);
 }

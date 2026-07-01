@@ -2,6 +2,8 @@
 pub enum Command {
     Send { paths: Vec<String>, target: String },
     Scan,
+    ScanStop,
+    ScanStart,
     Pair { target: String },
     PairAccept { code: String },
     ShowTransfers,
@@ -57,6 +59,10 @@ impl CommandParser {
 
         let command = if lower.starts_with("send ") {
             self.parse_send(&expanded)
+        } else if lower == "scan stop" {
+            Command::ScanStop
+        } else if lower == "scan start" || lower == "scan resume" {
+            Command::ScanStart
         } else if lower == "scan" || lower == "scan network" {
             Command::Scan
         } else if lower.starts_with("pair accept ") {
@@ -140,7 +146,9 @@ impl CommandParser {
 ─────────────────────────────
 send <path> to <device>     Transfer file/folder
 send / pick / F2            Open file navigator
-scan                        Scan LAN for devices
+scan                        Scan LAN for devices (discovery pulse)
+scan start / scan resume    Resume discovery service
+scan stop                   Pause discovery service
 pair <device>               Initiate pairing (shows passphrase)
 pair accept <code>          On receiver: accept incoming pair
 devices                     List discovered nodes
@@ -162,6 +170,8 @@ quit                        Exit system"#
         const COMMANDS: &[&str] = &[
             "send",
             "scan",
+            "scan stop",
+            "scan start",
             "pair",
             "devices",
             "identity",
@@ -187,8 +197,13 @@ impl Default for CommandParser {
 
 pub fn execute_hint(cmd: &Command) -> &'static str {
     match cmd {
+        Command::Send { paths, target } if paths.is_empty() && target.is_empty() => {
+            "Opening device picker — choose 1-9 to connect..."
+        }
         Command::Send { .. } => "Initiating encrypted QUIC transfer...",
         Command::Scan => "Broadcasting discovery pulse via mDNS + multicast...",
+        Command::ScanStop => "Pausing LAN discovery service...",
+        Command::ScanStart => "Resuming LAN discovery service...",
         Command::Identity => "Reading local identity...",
         Command::Name { .. } => "Updating device nickname...",
         Command::Pair { .. } => "Opening secure pairing channel...",
@@ -200,7 +215,7 @@ pub fn execute_hint(cmd: &Command) -> &'static str {
         Command::Stats => "Aggregating telemetry...",
         Command::Help => "Displaying command matrix...",
         Command::Clear => "Purging event buffer...",
-        Command::Pick => "Opening tactical file navigator...",
+        Command::Pick => "Opening share wizard — pick a device first...",
         Command::Quit => "Shutting down NEURALINK systems...",
         _ => "Processing...",
     }
